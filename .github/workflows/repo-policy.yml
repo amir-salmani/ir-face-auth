@@ -1,0 +1,40 @@
+# Safety net for .repo-policy (GitHub Free: rules can't be enforced server-side on private repos).
+# Runs after every push to a protected branch and fails (red mark + notification) when a
+# commit is unverified, is a merge commit, or reached the branch without a pull request.
+# No third-party actions: only the runner's gh and jq.
+name: repo-policy
+on:
+  push:
+    branches: ["main"]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Audit pushed commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          FORCED: ${{ github.event.forced }}
+        run: |
+          set -euo pipefail
+          fail=0
+          if [ "$FORCED" = true ]; then echo "::error::force push to $GITHUB_REF_NAME"; fail=1; fi
+          if [ "$BEFORE" = 0000000000000000000000000000000000000000 ]; then shas=$AFTER
+          else shas=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER" --jq '.commits[].sha'); fi
+          for sha in $shas; do
+            c=$(gh api "repos/$REPO/commits/$sha")
+            subject=$(jq -r '.commit.message | split("\n")[0]' <<<"$c")
+            [ "$(jq -r '.commit.verification.verified' <<<"$c")" = true ] \
+              || { echo "::error::${sha:0:7} is not verified: $subject"; fail=1; }
+            [ "$(jq '.parents | length' <<<"$c")" -le 1 ] \
+              || { echo "::error::${sha:0:7} is a merge commit: $subject"; fail=1; }
+            [ "$(gh api "repos/$REPO/commits/$sha/pulls" --jq 'length')" -gt 0 ] \
+              || { echo "::error::${sha:0:7} reached $GITHUB_REF_NAME without a pull request: $subject"; fail=1; }
+          done
+          [ "$fail" -eq 0 ] && echo "All pushed commits follow .repo-policy."
+          exit "$fail"
