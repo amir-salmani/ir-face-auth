@@ -1,0 +1,8 @@
+# .repo-policy — enforced locally by ~/.config/git/hooks (pre-push, commit-msg).
+# GitHub Free can't protect private repos, so this is the protection. Show: git policy
+protected   = main
+direct_push = no
+force_push  = no
+signed      = yes
+linear      = yes
+commits     = plain
