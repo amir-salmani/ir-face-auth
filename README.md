@@ -174,7 +174,10 @@ successful face match short-circuits the auth stack and the keyring never
 receives your password. At the **lock screen** this is harmless — the keyring
 was already unlocked at login. At a **cold GDM login** it means the keyring
 stays locked and applications needing it will prompt separately. Log in with
-your password when you want the keyring unlocked.
+your password when you want the keyring unlocked, or install the
+[keyring integration](docs/integrations.md#gnome-keyring-unlock-after-a-face-login),
+which unlocks it after a second face match using a TPM-sealed copy of the
+password.
 
 ## Roadmap
 
@@ -194,6 +197,7 @@ Full documentation lives in [`docs/`](docs/index.md):
 | [Usage](docs/usage.md) | Every command, and what its output means |
 | [Architecture](docs/architecture.md) | Strobe capture, liveness, recognition, privilege split |
 | [PAM integration](docs/pam-integration.md) | GDM, lock screen, sudo, polkit — and undoing it |
+| [Integrations](docs/integrations.md) | Face-first rbw (Bitwarden) unlock; GNOME keyring after a face login |
 | [Hardware](docs/hardware.md) | The strobe finding, discovery, calibrating another camera |
 | [Threat model](docs/threat-model.md) | What is defended, what is not, what is untested |
 

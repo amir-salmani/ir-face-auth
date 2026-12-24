@@ -12,7 +12,7 @@ project:
   id: ir-face-auth
   owner: amir
   kind: tool
-  lifecycle: frozen
+  lifecycle: active
   visibility: public
   hosting: none
   toolchain: python
