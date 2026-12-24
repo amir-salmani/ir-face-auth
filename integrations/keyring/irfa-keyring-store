@@ -1,0 +1,14 @@
+#!/bin/sh
+# Root side, run once with sudo (and again after changing the login password).
+# Seals the login password to this machine's TPM; the file is useless anywhere
+# else. Read from the terminal without echo: never in argv, env or history.
+set -eu
+[ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+u="${SUDO_USER:-}"
+[ -n "$u" ] && [ "$u" != root ] || { echo "run via sudo from your own account" >&2; exit 1; }
+printf 'Login password for %s (input hidden): ' "$u" >/dev/tty
+stty -echo </dev/tty; IFS= read -r pw </dev/tty; stty echo </dev/tty; echo >/dev/tty
+umask 077
+printf '%s' "$pw" | systemd-creds encrypt --with-key=tpm2 --name=irfa-keyring - "/var/lib/irfa/$u.keyring.cred"
+unset pw
+echo "sealed to TPM: /var/lib/irfa/$u.keyring.cred"
