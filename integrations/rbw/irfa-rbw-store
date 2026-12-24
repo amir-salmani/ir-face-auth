@@ -1,0 +1,8 @@
+#!/bin/sh
+# Store (or replace) the rbw master password in the GNOME keyring for
+# pinentry-irfa. secret-tool reads it from the terminal without echo; it never
+# appears in argv, the environment, or shell history.
+set -eu
+echo "Type your rbw master password (input hidden):"
+exec secret-tool store --label="rbw master password (ir-face-auth)" \
+  service rbw-irfa account "$USER"
