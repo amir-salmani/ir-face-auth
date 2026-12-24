@@ -1,0 +1,14 @@
+#!/bin/sh
+# Root side. Print the invoking user's TPM-sealed login-keyring password, but
+# only after a fresh face match. No arguments; identity comes from SUDO_USER.
+# Exit: 0 released, 1 no face match, 2 misuse, 3 nothing sealed.
+set -eu
+[ "$(id -u)" -eq 0 ] || exit 2
+[ $# -eq 0 ] || exit 2
+u="${SUDO_USER:-}"
+[ -n "$u" ] && [ "$u" != root ] || exit 2
+cred="/var/lib/irfa/$u.keyring.cred"
+[ -f "$cred" ] || exit 3
+env -i PATH=/usr/bin:/bin PAM_USER="$u" /usr/local/bin/irfa-pam-verify || exit 1
+logger -p auth.info -t irfa-keyring "released keyring secret to $u after face match"
+exec systemd-creds decrypt --name=irfa-keyring "$cred" -

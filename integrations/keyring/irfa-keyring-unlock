@@ -1,0 +1,18 @@
+#!/bin/bash
+# User side, run at session start. After a password login the keyring is
+# already unlocked and this does nothing. After a face login it is locked:
+# ask root to release the sealed password (which needs a fresh face match) and
+# hand it to the running gnome-keyring-daemon. Any failure leaves things as
+# they were: the keyring simply stays locked, as it would without this.
+set -uo pipefail
+locked() {
+  busctl --user get-property org.freedesktop.secrets \
+    /org/freedesktop/secrets/collection/login \
+    org.freedesktop.Secret.Collection Locked 2>/dev/null | grep -q true
+}
+locked || exit 0
+sudo -n /usr/local/bin/irfa-keyring-release | /usr/local/bin/irfa-keyring-feed
+if locked; then
+  logger -t irfa-keyring "keyring still locked after attempt"; exit 0
+fi
+logger -t irfa-keyring "login keyring unlocked after face login"

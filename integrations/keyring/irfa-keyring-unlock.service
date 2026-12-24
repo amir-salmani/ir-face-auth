@@ -1,0 +1,11 @@
+[Unit]
+Description=Unlock GNOME Keyring after a face login (ir-face-auth)
+After=gnome-keyring-daemon.service graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/irfa-keyring-unlock
+
+[Install]
+WantedBy=graphical-session.target

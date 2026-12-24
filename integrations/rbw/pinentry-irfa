@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Face-first pinentry for rbw.
+
+rbw asks for the master password through a pinentry program over the Assuan
+protocol. This program speaks that protocol, and for master-password prompts
+only it tries, in order:
+
+  1. a face match, decided by root (sudo -n irfa-verify-self)
+  2. the master password from the GNOME keyring, if the keyring is unlocked
+
+and answers GETPIN with it. In every other case it hands the whole
+conversation to the real pinentry and stays out of the way: other prompts
+(TOTP, API key), retries after a wrong password, a locked keyring, no stored
+secret, no face match, or any error. Like the PAM rule, it can only add a way
+in, never remove one.
+
+Store the secret once with:  irfa-rbw-store
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import syslog
+import time
+import urllib.parse
+
+REAL_PINENTRY = os.environ.get("IRFA_REAL_PINENTRY", "/usr/bin/pinentry-gnome3")
+VERIFY = ["sudo", "-n", "/usr/local/bin/irfa-verify-self"]
+SECRET_ATTRS = ["service", "rbw-irfa", "account", os.environ.get("USER", "")]
+# A second master-password prompt this soon after a face answer means the
+# stored password was rejected: never answer it again, show the real dialog.
+RETRY_WINDOW_S = 30
+STAMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "irfa-rbw.last")
+
+
+def log(msg: str) -> None:
+    syslog.syslog(syslog.LOG_AUTH | syslog.LOG_INFO, f"pinentry-irfa: {msg}")
+
+
+def out(line: str) -> None:
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+
+def unescape(s: str) -> str:
+    return urllib.parse.unquote(s)
+
+
+def escape(s: str) -> str:
+    return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def keyring_unlocked() -> bool:
+    # Asking secret-tool for an item in a locked keyring would pop up a keyring
+    # password dialog, which is worse than the rbw dialog we are replacing.
+    r = subprocess.run(
+        ["busctl", "--user", "get-property", "org.freedesktop.secrets",
+         "/org/freedesktop/secrets/aliases/default",
+         "org.freedesktop.Secret.Collection", "Locked"],
+        capture_output=True, text=True, timeout=3)
+    return r.returncode == 0 and r.stdout.strip() == "b false"
+
+
+def recently_answered() -> bool:
+    try:
+        return time.time() - os.path.getmtime(STAMP) < RETRY_WINDOW_S
+    except OSError:
+        return False
+
+
+def face_answer() -> str | None:
+    if recently_answered():
+        log("repeat prompt after a face answer; deferring to password")
+        return None
+    if not keyring_unlocked():
+        log("keyring locked; deferring to password")
+        return None
+    r = subprocess.run(["secret-tool", "lookup", *SECRET_ATTRS],
+                       capture_output=True, text=True, timeout=5)
+    if r.returncode != 0 or not r.stdout:
+        log("no stored master password; deferring to password")
+        return None
+    secret = r.stdout
+    v = subprocess.run(VERIFY, stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=15)
+    if v.returncode != 0:
+        log(f"face check returned {v.returncode}; deferring to password")
+        return None
+    with open(STAMP, "w"):
+        pass
+    log("master password supplied after face match")
+    return secret
+
+
+class Real:
+    """The real pinentry, driven line by line."""
+
+    def __init__(self) -> None:
+        self.p = subprocess.Popen([REAL_PINENTRY, *sys.argv[1:]], text=True,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.read_reply(relay=False)  # greeting
+
+    def read_reply(self, relay: bool) -> None:
+        while True:
+            line = self.p.stdout.readline()
+            if not line:
+                if relay:
+                    out("ERR 83886179 pinentry exited")
+                return
+            line = line.rstrip("\n")
+            if relay:
+                out(line)
+            if line.startswith(("OK", "ERR")):
+                return
+
+    def send(self, cmd: str, relay: bool) -> None:
+        self.p.stdin.write(cmd + "\n")
+        self.p.stdin.flush()
+        self.read_reply(relay)
+
+
+def main() -> int:
+    syslog.openlog("pinentry-irfa")
+    out("OK Pleased to meet you")
+    buffered: list[str] = []
+    fields: dict[str, str] = {}
+    real: Real | None = None
+
+    for raw in sys.stdin:
+        cmd = raw.rstrip("\n")
+        verb, _, arg = cmd.partition(" ")
+        verb = verb.upper()
+
+        if real is not None:
+            real.send(cmd, relay=True)
+            if verb == "BYE":
+                break
+            continue
+
+        if verb == "BYE":
+            out("OK closing connection")
+            break
+
+        if verb == "GETPIN":
+            text = " ".join(fields.get(k, "") for k in ("SETTITLE", "SETPROMPT", "SETDESC"))
+            secret = None
+            if "master password" in text.lower() and "SETERROR" not in fields:
+                try:
+                    secret = face_answer()
+                except Exception as exc:  # noqa: BLE001 - never block the password path
+                    log(f"error, deferring to password: {exc}")
+            if secret is not None:
+                out(f"D {escape(secret)}")
+                out("OK")
+                continue
+            real = Real()
+            for b in buffered:
+                real.send(b, relay=False)
+            real.send(cmd, relay=True)
+            continue
+
+        buffered.append(cmd)
+        if verb.startswith("SET"):
+            fields[verb] = unescape(arg)
+        out("OK")
+
+    if real is not None:
+        real.p.stdin.close()
+        real.p.wait(timeout=5)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

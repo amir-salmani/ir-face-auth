@@ -1,0 +1,15 @@
+#!/bin/sh
+# Face-check the user who invoked sudo, and nobody else.
+#
+# Lets unprivileged integrations (the rbw pinentry) reuse the root-side decision
+# in irfa-pam-verify without a second, user-writable enrollment store. It takes
+# no arguments: the identity comes from SUDO_USER, which sudo sets itself and
+# the caller cannot choose. The matching sudoers rule permits exactly this path
+# with an empty argument list.
+#
+# Exit codes are irfa-pam-verify's: 0 match, 1 no match, 2 unusable.
+set -eu
+[ "$(id -u)" -eq 0 ] || exit 2
+[ $# -eq 0 ] || exit 2
+[ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] || exit 2
+exec env -i PATH=/usr/bin:/bin PAM_USER="$SUDO_USER" /usr/local/bin/irfa-pam-verify
